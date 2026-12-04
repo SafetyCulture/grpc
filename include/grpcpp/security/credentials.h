@@ -325,6 +325,13 @@ std::shared_ptr<ChannelCredentials> LocalCredentials(
 std::shared_ptr<ChannelCredentials> TlsCredentials(
     const TlsChannelCredentialsOptions& options);
 
+/// Sets the TLS key exchange groups that SSL and TLS credentials offer, as a
+/// colon-separated list of group names, for example
+/// "X25519MLKEM768:X25519:P-256". The list applies to the credentials created
+/// after the call. An empty list restores the default. If the TLS library
+/// rejects the list, the credentials offer P-256 only.
+void SetSslKeyExchangeGroups(const grpc::string& groups);
+
 }  // namespace experimental
 }  // namespace grpc
 

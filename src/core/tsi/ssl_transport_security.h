@@ -20,6 +20,7 @@
 #define GRPC_SRC_CORE_TSI_SSL_TRANSPORT_SECURITY_H
 
 #include <memory>
+#include <string>
 
 #include <openssl/x509.h>
 
@@ -437,5 +438,14 @@ tsi_result tsi_ssl_extract_x509_subject_names_from_pem_cert(
 // Exposed for testing only.
 tsi_result tsi_ssl_get_cert_chain_contents(STACK_OF(X509) * peer_chain,
                                            tsi_peer_property* property);
+
+// Sets the TLS key exchange groups, as a colon-separated list of group names
+// such as "X25519MLKEM768:X25519:P-256", for the SSL contexts created after
+// the call. An empty list restores the default. If the TLS library rejects
+// the list, the context uses P-256.
+void tsi_ssl_set_key_exchange_groups(absl::string_view groups);
+
+// Returns the TLS key exchange groups that new SSL contexts use.
+std::string tsi_ssl_key_exchange_groups();
 
 #endif  // GRPC_SRC_CORE_TSI_SSL_TRANSPORT_SECURITY_H

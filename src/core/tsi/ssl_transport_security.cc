@@ -52,6 +52,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "absl/synchronization/mutex.h"
 
 #include <grpc/grpc_crl_provider.h>
 #include <grpc/grpc_security.h>
@@ -157,9 +158,12 @@ static int g_ssl_ex_verified_root_cert_index = -1;
 #if !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ENGINE)
 static const char kSslEnginePrefix[] = "engine:";
 #endif
-#if OPENSSL_VERSION_NUMBER >= 0x30000000
-static const int kSslEcCurveNames[] = {NID_X9_62_prime256v1};
-#endif
+// BoringSSL sends a key share for the first group.
+static const char kDefaultKeyExchangeGroups[] = "X25519MLKEM768:X25519:P-256";
+static const char kFallbackKeyExchangeGroups[] = "P-256";
+ABSL_CONST_INIT static absl::Mutex g_key_exchange_groups_mu(absl::kConstInit);
+static std::string* g_key_exchange_groups
+    ABSL_GUARDED_BY(g_key_exchange_groups_mu) = nullptr;
 
 #if OPENSSL_VERSION_NUMBER < 0x10100000
 static gpr_mu* g_openssl_mutexes = nullptr;
@@ -780,7 +784,7 @@ static tsi_result ssl_ctx_load_verification_certs(SSL_CTX* context,
 }
 
 // Populates the SSL context with a private key and a cert chain, and sets the
-// cipher list and the ephemeral ECDH key.
+// cipher list and the key exchange groups.
 static tsi_result populate_ssl_context(
     SSL_CTX* context, const tsi_ssl_pem_key_cert_pair* key_cert_pair,
     const char* cipher_list) {
@@ -809,7 +813,20 @@ static tsi_result populate_ssl_context(
     return TSI_INVALID_ARGUMENT;
   }
   {
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+    const std::string groups = tsi_ssl_key_exchange_groups();
+    if (!SSL_CTX_set1_groups_list(context, groups.c_str())) {
+      // A group that the TLS library does not have must not stop the channel.
+      LOG(ERROR) << "Could not set TLS key exchange groups \"" << groups
+                 << "\", using " << kFallbackKeyExchangeGroups;
+      ERR_clear_error();
+      if (!SSL_CTX_set1_groups_list(context, kFallbackKeyExchangeGroups)) {
+        LOG(ERROR) << "Could not set ephemeral ECDH key.";
+        return TSI_INTERNAL_ERROR;
+      }
+    }
+    SSL_CTX_set_options(context, SSL_OP_SINGLE_ECDH_USE);
+#else
     EC_KEY* ecdh = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
     if (!SSL_CTX_set_tmp_ecdh(context, ecdh)) {
       LOG(ERROR) << "Could not set ephemeral ECDH key.";
@@ -818,15 +835,21 @@ static tsi_result populate_ssl_context(
     }
     SSL_CTX_set_options(context, SSL_OP_SINGLE_ECDH_USE);
     EC_KEY_free(ecdh);
-#else
-    if (!SSL_CTX_set1_groups(context, kSslEcCurveNames, 1)) {
-      LOG(ERROR) << "Could not set ephemeral ECDH key.";
-      return TSI_INTERNAL_ERROR;
-    }
-    SSL_CTX_set_options(context, SSL_OP_SINGLE_ECDH_USE);
 #endif
   }
   return TSI_OK;
+}
+
+void tsi_ssl_set_key_exchange_groups(absl::string_view groups) {
+  absl::MutexLock lock(&g_key_exchange_groups_mu);
+  delete g_key_exchange_groups;
+  g_key_exchange_groups = groups.empty() ? nullptr : new std::string(groups);
+}
+
+std::string tsi_ssl_key_exchange_groups() {
+  absl::MutexLock lock(&g_key_exchange_groups_mu);
+  return g_key_exchange_groups != nullptr ? *g_key_exchange_groups
+                                          : kDefaultKeyExchangeGroups;
 }
 
 // Extracts the CN and the SANs from an X509 cert as a peer object.

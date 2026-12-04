@@ -50,6 +50,7 @@
 #include "src/core/lib/gprpp/env.h"
 #include "src/core/lib/gprpp/load_file.h"
 #include "src/core/lib/security/util/json_util.h"
+#include "src/core/tsi/ssl_transport_security.h"
 #include "src/core/util/json/json.h"
 #include "src/core/util/json/json_reader.h"
 #include "src/cpp/common/secure_auth_context.h"
@@ -478,6 +479,10 @@ std::shared_ptr<CallCredentials> MetadataCredentialsFromPlugin(
       MetadataCredentialsPluginWrapper::Destroy, wrapper, type};
   return WrapCallCredentials(grpc_metadata_credentials_create_from_plugin(
       c_plugin, min_security_level, nullptr));
+}
+
+void SetSslKeyExchangeGroups(const grpc::string& groups) {
+  tsi_ssl_set_key_exchange_groups(groups);
 }
 
 }  // namespace experimental

@@ -158,8 +158,7 @@ static int g_ssl_ex_verified_root_cert_index = -1;
 #if !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ENGINE)
 static const char kSslEnginePrefix[] = "engine:";
 #endif
-// Hybrid ML-KEM first, so a server that supports it negotiates a post-quantum
-// key exchange.
+// BoringSSL sends a key share for the first group.
 static const char kDefaultKeyExchangeGroups[] = "X25519MLKEM768:X25519:P-256";
 static const char kFallbackKeyExchangeGroups[] = "P-256";
 ABSL_CONST_INIT static absl::Mutex g_key_exchange_groups_mu(absl::kConstInit);
@@ -817,7 +816,7 @@ static tsi_result populate_ssl_context(
 #if OPENSSL_VERSION_NUMBER >= 0x10101000L
     const std::string groups = tsi_ssl_key_exchange_groups();
     if (!SSL_CTX_set1_groups_list(context, groups.c_str())) {
-      // A group that the linked TLS library lacks must not stop the channel.
+      // A group that the TLS library does not have must not stop the channel.
       LOG(ERROR) << "Could not set TLS key exchange groups \"" << groups
                  << "\", using " << kFallbackKeyExchangeGroups;
       ERR_clear_error();
